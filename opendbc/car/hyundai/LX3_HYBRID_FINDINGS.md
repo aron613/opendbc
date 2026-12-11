@@ -61,7 +61,7 @@ The driver pressed the car's own cruise main button 42 times in one 15-minute dr
 
 ## 4. Other observations
 
-- `0x105` and `0x130` counters step by 2 (matches PR #472's review); `0x411`, `0x413`, `0x2AF` not seen. `onroadEvents` also showed `doorOpen`, `seatbeltNotLatched` and `wrongGear` flickering, consistent with those signals not being parsed.
+- `0x105` counter steps by 2 (measured on bus 1); PR #472's review reports the same for `0x105`/`0x130`, and that `0x411`, `0x413`, `0x2AF` never appear. On this branch `carstate.py` already handles those cases for LX3 (`CANFD_ALT_BODY_MSGS`: `DOORS_ALT`/`SEATBELTS_ALT`/`BLINKERS_ALT`, no HOD message; `CANFD_HALF_RATE_COUNTERS` sets counter step 2 on the gear message and, with `HYBRID` set, on `ACCELERATOR_ALT`). So the car-state side may already cover the hybrid. Not yet verified on the hybrid: whether `canValid` is true, and whether the `ACCELERATOR_ALT` pedal decode and the alt door/seatbelt/blinker signals are right. `onroadEvents` showed `doorOpen`, `seatbeltNotLatched` and `wrongGear` events in the drives; the cause was not investigated.
 - Comma transmits `0x110` and `0x362` on bus 0 even while `controlsAllowed` is False (137k and 27k frames in the drive).
 - Radar answers the firmware query on both bus 0 and bus 1.
 - `gasPressed` and `steeringPressed` flip frequently at standstill; not investigated (could be real input or a hybrid decode issue).
