@@ -72,3 +72,16 @@ The driver pressed the car's own cruise main button 42 times in one 15-minute dr
 - Blinker, door, seatbelt, hands-on-wheel sources not identified (PR #472: right blinker `0x35B` bit 40 on E-CAN).
 - Hybrid-specific gear, engine start/stop and the `HYBRID` flag handling were not examined.
 - Raw rlogs are not in this repo (they contain VIN and GPS); available to the maintainer on request.
+
+## 6. Parked test (comma installed, car on, stock features only, controls blocked as in section 2)
+
+Two parked routes, with the driver marking each step with brake-pedal taps (N taps = step N), so each action was matched to the log. Results on this branch (car state, not panda):
+- `canValid` is true for the whole route (false only for the first ~0.1 s).
+- Driver door (`DOORS_ALT` 0x3e2 byte 8), driver seatbelt (`SEATBELTS_ALT`), left and right blinkers (`BLINKERS_ALT`) all transition with the real actions, with sensible durations. (Left blinker works here; PR #472's base only saw it once.)
+- Gear: P, R, N, D, P all parse correctly (`GEAR_SHIFTER` 0x130, counter step 2).
+- Gas pedal: three presses show as three `gasPressed` transitions (`ACCELERATOR_ALT` 0x105, counter step 2).
+- Buttons seen: mainCruise, cancel (speed knob pushed in), lkas (LFA), accel/decel cruise. No cruise state came up in park, and the comma sent no `0x10B` frames in park (it only did so when cruise turned on while driving, section 3).
+- LFA button press while controls are blocked raises `controlsMismatch` with an audible alert.
+- No passenger-door-specific signal found; a bit in `0x3e1` byte 8 changes for both doors. Not needed by openpilot.
+
+Conclusion: on this branch the car-state layer works on the hybrid, at least parked. The blocker is section 2 (panda RX checks), with section 3 (cancel) interacting with it. Not covered: values while moving, steering-angle/torque behavior, `ACCELERATOR_ALT` pedal value scaling.
