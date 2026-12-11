@@ -1,0 +1,74 @@
+# 2026 Palisade HYBRID (LX3 HEV) findings
+
+Owner's vehicle: 2026 Hyundai Palisade Hybrid Calligraphy, LX3 platform, HDA2, CAN-FD, comma 3X, harness N with the CAN H/L pairs swapped (same as the gas car in `LX3_FINDINGS.md`).
+Software: this branch (`palisade-lx3-hda2`) at 98ae18c9, plus the fingerprint patch in this PR.
+Status: the hybrid **fingerprints** with this patch, but **cannot engage** (panda RX checks never validate), and the car's stock cruise is **cancelled by the comma** right after it turns on. Nothing safety-related is changed in this PR. VIN and location data are deliberately not included.
+
+Related: sunnypilot/opendbc PR #472 (`Matt-Wash-Burn`, `HYUNDAI_PALISADE_HEV`) is the same car with the same radar and camera strings. Its review (`sunnyhaibin`, Dec 3) reports `canValid` false from `0x105`/`0x130` counters stepping by 2 and `0x411`/`0x413`/`0x2AF` never appearing on any bus. Our data agrees with that and adds the panda-side finding below.
+
+## 1. Fingerprint (this PR)
+
+Captured from `CarParamsPersistent` after a boot with the car on (carFingerprint was `MOCK`). Only the camera and radar strings are added to the existing `HYUNDAI_PALISADE_LX3` entry; the gas strings are unchanged and the lists stay sorted.
+
+| ECU | addr | gas (existing) | hybrid (added) |
+|---|---|---|---|
+| fwdCamera | 0x7c4 | `\xf1\x00LX31.001.011.002551000HKP_LX325_50430099211P9020` | `\xf1\x00LX31.001.001.002591000HKP_LX325_50919099211P9030` |
+| fwdRadar | 0x7d0 | `\xf1\x00LX3__               1.00 1.01 99110P9200          ` | `\xf1\x00LX3__               1.00 1.00 99110P9210          ` |
+
+EPS is deliberately **not** added. A hybrid-only string under a new `(Ecu.eps, 0x7d4)` key would make EPS a required match and break the gas car (its EPS is not in the list and it fingerprints fine today).
+
+Other hybrid ECUs seen (not in the fingerprint, listed for reference):
+
+| ECU | addr | fwVersion |
+|---|---|---|
+| eps | 0x7d4 | `\xf1\x00LX3 MDPS R 1.00 1.02 57700DU000  2561_LX3kH_RLN102` (gas, per LX3_FINDINGS.md: `...1.03 57700P9000  2551_LX3kI_RLN103`) |
+| hvac | 0x7b3 | `\xf1\x00LX3   97255-DU090CONTROL UNIT        2561.1.05.00 v24.05.01   ` |
+| combinationMeter | 0x7c6 | `\xf1\x00471` |
+| transmission | 0x7e1 | `\xf1\x00PSBG2913  P28\x00\x00\x00\x00\x00\x00\x002561HLX3T25HXNS19\xe7\x15b` |
+| engine | 0x7e0 | answers only the subaru/VW queries (`2591LXXHHMXXXX9F`), not the hyundai query |
+
+Result on the car after reboot: `carFingerprint=HYUNDAI_PALISADE_LX3`, `fuzzyFingerprint=False`.
+
+## 2. Engagement fails: `controlsMismatch` (panda RX checks) -- NOT changed
+
+Observed (route logs, hyundaiCanfd safety loaded, `safetyParam`=178 = LKA_STEER_MSG_ALT 128 + ALT_BUTTONS 32 + LKA_STEER_MSG 16 + **HYBRID_GAS 2**):
+- `pandaStates.safetyRxChecksInvalid = True` for the whole drive; `onroadEvents` has `controlsMismatch` (immediateDisable) continuously.
+- On a press of the car's main cruise button `controlsAllowed` goes True then False ~0.2 s later; no faults, no txBlocked.
+
+Messages the panda checks (`HYUNDAI_CANFD_ALT_WHEEL_BUTTONS_RX_CHECKS`, bus 1) vs what the hybrid sends on bus 1 (60 s sample):
+
+| addr | panda wants | hybrid |
+|---|---|---|
+| 0x0a0 | 24 B, 100 Hz, +1 | matches |
+| 0x0ea | 24 B, 100 Hz, +1 | matches |
+| 0x175 | 24 B, 50 Hz, +1 | matches |
+| 0x1aa | 16 B, 50 Hz | matches |
+| 0x10b | 16 B, 25 Hz, +2 | matches |
+| **0x100** | 32 B, 50 Hz, +2 | **absent on bus 1**; only on bus 0 / bus 130 (mirror), 24 B, 100 Hz, +1 |
+| **0x105** | not checked (excluded for the gas car, counter never moves there) | **present on bus 1, 32 B, 50 Hz, counter +2 (it moves)** |
+| 0x035, 0x1cf | n/a | absent |
+
+The required `0x100` never arrives on the checked bus, so the RX check never validates. On the hybrid the gas data is `0x105` (which is what `HYBRID_GAS` makes the rx hook read). Likely fix: a hybrid variant of the RX checks that validates `0x105` (+2) instead of `0x100`. **Not implemented here**: it is panda safety code. Checksum validity of `0x105` and its gas-pedal field decode are **not verified**.
+
+## 3. Stock cruise is cancelled by the comma (carcontroller) -- NOT changed
+
+The driver pressed the car's own cruise main button 42 times in one 15-minute drive with the comma installed. Car-side `SCC_CONTROL` (0x1A0, bus 1): `ACCMode` 1/2 then back to 0 with `MainMode_ACC` 0.
+- 40 of 42 attempts lasted about 0.2-1 s. One lasted 27 s (ended by a brake press).
+- In every short attempt the comma transmitted a 6-frame burst of `WHEEL_BUTTONS_ALT` (0x10B, bus 1) ~0.11 s after cruise came on; the car's cruise went off ~0.07 s later. Frames have byte 10 = `0x08` (the cruise main-button code), which is the `CC.cruiseControl.cancel` path in `carcontroller.py` (`create_wheel_buttons_alt(... Buttons.CANCEL)`).
+- With the panda never allowing controls (section 2) openpilot requests cancel whenever the car's cruise turns on.
+- **Unexplained:** in the 27 s attempt the comma sent 0x10B continuously (624 frames, byte 10 = 0x08) and cruise stayed on. So the cancel frames correlate strongly with the drops but are not the whole story.
+- Not yet done: a drive with the comma unplugged to confirm stock cruise holds on its own.
+
+## 4. Other observations
+
+- `0x105` and `0x130` counters step by 2 (matches PR #472's review); `0x411`, `0x413`, `0x2AF` not seen. `onroadEvents` also showed `doorOpen`, `seatbeltNotLatched` and `wrongGear` flickering, consistent with those signals not being parsed.
+- Comma transmits `0x110` and `0x362` on bus 0 even while `controlsAllowed` is False (137k and 27k frames in the drive).
+- Radar answers the firmware query on both bus 0 and bus 1.
+- `gasPressed` and `steeringPressed` flip frequently at standstill; not investigated (could be real input or a hybrid decode issue).
+
+## 5. Not covered / open
+
+- No route with stock LFA2 steering engaged, so `0x110` vs `0xCB` is unresolved.
+- Blinker, door, seatbelt, hands-on-wheel sources not identified (PR #472: right blinker `0x35B` bit 40 on E-CAN).
+- Hybrid-specific gear, engine start/stop and the `HYBRID` flag handling were not examined.
+- Raw rlogs are not in this repo (they contain VIN and GPS); available to the maintainer on request.
