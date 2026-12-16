@@ -132,6 +132,8 @@ def create_wheel_buttons_alt(packer, CAN, cnt, btn):
   values = {
     "COUNTER": cnt & 0xFF,
     "RES_ACCEL_BTN": 1 if btn == Buttons.RES_ACCEL else 0,
+    # set speed -1 while engaged; only used by button speed control (sunnypilot/car/hyundai/icbm.py)
+    "SET_DECEL_BTN": 1 if btn == Buttons.SET_DECEL else 0,
     "MAIN_BTN": 1 if btn == Buttons.CANCEL else 0,
   }
   return packer.make_can_msg("WHEEL_BUTTONS_ALT", CAN.ECAN, values)

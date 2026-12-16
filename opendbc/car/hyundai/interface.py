@@ -258,7 +258,9 @@ class CarInterface(CarInterfaceBase):
                                    CAR.KIA_SELTOS_2023_NON_SCC, CAR.GENESIS_G70_2021_NON_SCC):
       stock_cp.dashcamOnly = True
 
-    ret.intelligentCruiseButtonManagementAvailable = not (stock_cp.flags & HyundaiFlags.CANFD_ALT_BUTTONS)
+    # alt-button cars have no button spoof yet, except the 2026 Palisade (LX3), which spoofs WHEEL_BUTTONS_ALT (0x10B)
+    ret.intelligentCruiseButtonManagementAvailable = bool(not (stock_cp.flags & HyundaiFlags.CANFD_ALT_BUTTONS) or
+                                                          stock_cp.flags & HyundaiFlags.CANFD_ALT_WHEEL_BUTTONS)
 
     # 2026 Palisade (LX3): the ADRV takes over lateral (substitutes its own LFA_ALT 0xCB) while stock ACC is engaged.
     # See HyundaiFlagsSP.CANFD_ADRV_LATERAL_TAKEOVER and LX3_FINDINGS.md.

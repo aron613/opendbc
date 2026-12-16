@@ -25,8 +25,9 @@
 // there instead of CRUISE_BUTTONS (0x1CF). Byte 10 is a button-ID byte: 0x01 = RES (route 69fb86b6677ce882/00000008:
 // each press stepped the cluster set speed up; route /00000037: six spoofed frames resumed the car from a 22 s ACC
 // hold), 0x08 = the cruise button, a toggle that engages ACC when off and turns ACC main off when engaged (route
-// /00000037 at 217.99 s). There is no separate cancel code; 0x03 is gap. The tx hook passes exactly 0x01 while
-// controls are allowed, and exactly 0x08 only while cruise is currently engaged (so it can only ever turn ACC off).
+// /00000037 at 217.99 s), 0x02 = SET, one step down while engaged. There is no separate cancel code; 0x03 is gap.
+// The tx hook passes exactly 0x01 while controls are allowed, and exactly 0x02 or 0x08 only while cruise is currently
+// engaged (so they can only ever lower the set speed or turn ACC off).
 #define HYUNDAI_CANFD_LKA_STEER_MSG_ALT_WHEEL_BUTTONS_COMMON_TX_MSGS(a_can, e_can) \
   HYUNDAI_CANFD_LKA_STEER_MSG_ALT_COMMON_TX_MSGS(a_can, e_can)               \
   {0x10B, (e_can), 16, .check_relay = false},  /* WHEEL_BUTTONS_ALT */         \
@@ -318,14 +319,18 @@ static bool hyundai_canfd_tx_hook(const CANPacket_t *msg) {
   }
 
   // WHEEL_BUTTONS_ALT (0x10B) spoof, LX3 only (see HYUNDAI_CANFD_LKA_STEER_MSG_ALT_WHEEL_BUTTONS_COMMON_TX_MSGS). The
-  // whole button-ID byte must be exactly RES (0x01, allowed while controls are allowed, like RES on 0x1CF) or exactly
-  // the cruise button (0x08, allowed only while cruise is currently engaged and controls are allowed, so it can only
-  // turn ACC off, never engage it). SET, LFA, gap (0x03) and any combination can never be injected. 0x10B is only
-  // in the TX list when the wheel-button RX checks are installed, so no other configuration reaches this.
+  // whole button-ID byte must be exactly RES (0x01, allowed while controls are allowed, like RES on 0x1CF), exactly
+  // SET- (0x02) or exactly the cruise button (0x08); the last two only while cruise is currently engaged and controls
+  // are allowed, so SET- can only lower the set speed and the cruise button can only turn ACC off, and neither can
+  // engage it. LFA, the knob (0x04), gap (0x03) and any combination can never be injected. 0x10B is only in the TX
+  // list when the wheel-button RX checks are installed, so no other configuration reaches this.
   if (msg->addr == 0x10bU) {
     const bool is_resume = (msg->data[10] == 0x01U);
+    // SET- (0x02) lowers the set speed by one step while engaged, for button speed control. With cruise in standby it
+    // would engage at the current speed, so like the cruise button it is refused unless cruise is engaged right now.
+    const bool is_set_decel = (msg->data[10] == 0x02U) && safety.cruise_engaged_prev;
     const bool is_cruise_off = (msg->data[10] == 0x08U) && safety.cruise_engaged_prev;
-    if (!(safety.controls_allowed && (is_resume || is_cruise_off))) {
+    if (!(safety.controls_allowed && (is_resume || is_set_decel || is_cruise_off))) {
       tx = false;
     }
   }

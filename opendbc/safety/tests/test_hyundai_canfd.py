@@ -902,25 +902,43 @@ class TestHyundaiCanfdLKASteeringAltAngleWheelButtons(TestHyundaiCanfdLKASteerin
       for controls_allowed in (False, True):
         self.safety.set_controls_allowed(controls_allowed)
         self.assertEqual(controls_allowed, self._tx(self._wheel_buttons_msg({"RES_ACCEL_BTN": 1})), (cruise_engaged, controls_allowed))
+        self.assertEqual(controls_allowed and cruise_engaged, self._tx(self._wheel_buttons_msg({"SET_DECEL_BTN": 1})), (cruise_engaged, controls_allowed))
         self.assertEqual(controls_allowed and cruise_engaged, self._tx(self._wheel_buttons_msg({"MAIN_BTN": 1})), (cruise_engaged, controls_allowed))
         self.assertEqual(controls_allowed, self._tx(self._std_button_msg(hyundai_common.Buttons.RESUME)))
         for btn in range(8):
           self.assertFalse(self._tx(self._alt_buttons_msg(btn)))
 
   def test_wheel_buttons_tx_codes(self):
-    # with cruise engaged and controls allowed, exactly 0x01 and exactly 0x08 pass; nothing else does
+    # with cruise engaged and controls allowed, exactly 0x01, exactly 0x02 and exactly 0x08 pass; nothing else does
     self._rx(self._pcm_status_msg(True))
     self.safety.set_controls_allowed(True)
     self.assertTrue(self._tx(self._wheel_buttons_msg({"RES_ACCEL_BTN": 1})))
+    self.assertTrue(self._tx(self._wheel_buttons_msg({"SET_DECEL_BTN": 1})))
     self.assertTrue(self._tx(self._wheel_buttons_msg({"MAIN_BTN": 1})))
-    for values in ({}, {"SET_DECEL_BTN": 1}, {"LFA_BTN": 1}, {"RES_ACCEL_BTN": 1, "SET_DECEL_BTN": 1},
-                   {"RES_ACCEL_BTN": 1, "MAIN_BTN": 1}, {"RES_ACCEL_BTN": 1, "LFA_BTN": 1}, {"MAIN_BTN": 1, "LFA_BTN": 1}):
+    for values in ({}, {"LFA_BTN": 1}, {"CANCEL_BTN": 1}, {"RES_ACCEL_BTN": 1, "SET_DECEL_BTN": 1},
+                   {"RES_ACCEL_BTN": 1, "MAIN_BTN": 1}, {"RES_ACCEL_BTN": 1, "LFA_BTN": 1}, {"MAIN_BTN": 1, "LFA_BTN": 1},
+                   {"SET_DECEL_BTN": 1, "MAIN_BTN": 1}, {"SET_DECEL_BTN": 1, "LFA_BTN": 1}, {"SET_DECEL_BTN": 1, "CANCEL_BTN": 1}):
       self.assertFalse(self._tx(self._wheel_buttons_msg(values)), values)
-    # any other bit of byte 10 (e.g. the unused 0x04 position) is refused too
-    for base in ({"RES_ACCEL_BTN": 1}, {"MAIN_BTN": 1}):
+    # any other bit of byte 10 (e.g. the knob's 0x04 position) is refused too
+    for base in ({"RES_ACCEL_BTN": 1}, {"SET_DECEL_BTN": 1}, {"MAIN_BTN": 1}):
       msg = self._wheel_buttons_msg(base)
       msg.data[10] |= 0x04
       self.assertFalse(self._tx(msg))
+
+  def test_wheel_buttons_set_decel_never_engages(self):
+    # SET- engages cruise at the current speed when cruise is in standby, so it must be refused unless cruise is
+    # engaged right now, even if controls are still marked allowed
+    self.safety.set_controls_allowed(True)
+    self._rx(self._pcm_status_msg(False))
+    self.safety.set_controls_allowed(True)
+    self.assertFalse(self._tx(self._wheel_buttons_msg({"SET_DECEL_BTN": 1})))
+    self._rx(self._pcm_status_msg(True))
+    self.assertTrue(self._tx(self._wheel_buttons_msg({"SET_DECEL_BTN": 1})))
+    self.safety.set_controls_allowed(False)
+    self.assertFalse(self._tx(self._wheel_buttons_msg({"SET_DECEL_BTN": 1})))
+    self.safety.set_controls_allowed(True)
+    self._rx(self._pcm_status_msg(False))
+    self.assertFalse(self._tx(self._wheel_buttons_msg({"SET_DECEL_BTN": 1})))
 
   def test_wheel_buttons_cruise_off_never_engages(self):
     # the cruise button is a toggle on the car: with ACC off it would engage, so it must be refused then

@@ -884,3 +884,36 @@ Verified by replaying route `0000020f` through the code before and after the mer
 interface gave identical `carState` (112,589 frames) and identical CAN output (117,771 control frames); 25 segments
 through the panda safety code gave identical verdicts on 176,769 transmitted frames and identical `controls_allowed`
 and lateral transitions. Safety tests pass with 100 % line and branch coverage, MISRA clean. Not road-tested.
+
+## Button speed control (branch `palisade-lx3-long-dev` only, 2026-12-15)
+
+First stage of longitudinal work, and the low-risk one: the stock SCC keeps the gas, the brake and emergency braking,
+and openpilot only moves the **set speed** by pressing RES+ / SET- for the driver. This is sunnypilot's existing
+"Intelligent Cruise Button Management" (off by default), which was unavailable on alt-button cars. Not on
+`palisade-lx3-hda2`. Untested on the car.
+
+| piece | what changed |
+|---|---|
+| `interface.py` | `intelligentCruiseButtonManagementAvailable` is true for `CANFD_ALT_WHEEL_BUTTONS` |
+| `sunnypilot/car/hyundai/icbm.py` | one press = 3 frames of 0x10B continuing the car's +2 counter, at most one press every 0.4 s |
+| `hyundaicanfd.create_wheel_buttons_alt` | can build SET- (0x02) |
+| panda TX rule for 0x10B | SET- (0x02) passes only while cruise is engaged and controls are allowed; RES (0x01) and the cruise button (0x08) rules unchanged |
+
+The numbers come from the driver's own presses on route `0000020f`: taps of 2-4 frames each moved the set speed by
+exactly 1 mph in either direction, taps 0.24-0.28 s apart all counted, a press held past ~0.77 s jumps to the next
+multiple of 5, and the cluster set speed follows a press by 0.13-0.24 s. So 3 frames per press, and 0.4 s between
+presses so the set speed has caught up before the controller decides on the next one.
+
+Why SET- needs cruise engaged in the panda: in standby SET- engages cruise at the current speed, and openpilot must
+never be able to engage cruise. RES+ can raise the stock set speed while engaged, which the panda cannot bound; that
+is how this feature works on every car that has it, the stock SCC still follows the lead, and the brake still cancels.
+
+Still unknown until driven:
+- whether a 3-frame spoofed burst moves the set speed by exactly 1 mph while engaged (the same burst, 6 frames, is
+  what resumes from a standstill, where it does not change the set speed);
+- how the driver's own long press interacts: the car steps +5 after ~0.77 s and then every ~0.7 s, openpilot's own
+  set speed steps on its own timer, and the controller will press to reconcile the two;
+- what openpilot's set speed starts at after a knob resume, where the car returns to its stored speed.
+
+With the toggle off nothing changes: replaying four segments of route `0000020f` before and after gives identical
+`carState`, CAN output and panda verdicts.

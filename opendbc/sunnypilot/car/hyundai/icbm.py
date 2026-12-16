@@ -20,6 +20,12 @@ BUTTON_COPIES_TIME = 7
 BUTTON_COPIES_TIME_IMPERIAL = [BUTTON_COPIES_TIME + 3, 70]
 BUTTON_COPIES_TIME_METRIC = [BUTTON_COPIES_TIME, 40]
 
+# 2026 Palisade (LX3), see create_canfd_mock_button_messages
+LX3_PRESS_FRAMES = 3
+# the cluster set speed follows a press by 0.13-0.24 s on that route; the next press must wait for it or the
+# controller overshoots by one step and hunts
+LX3_PRESS_INTERVAL = 0.4  # s
+
 BUTTONS = {
   SendButtonState.increase: Buttons.RES_ACCEL,
   SendButtonState.decrease: Buttons.SET_DECEL,
@@ -46,7 +52,19 @@ class IntelligentCruiseButtonManagementInterface(IntelligentCruiseButtonManageme
 
   def create_canfd_mock_button_messages(self, packer, CS, CAN, send_button) -> list[CanData]:
     can_sends = []
-    if self.CP.flags & HyundaiFlags.CANFD_ALT_BUTTONS:
+    if self.CP.flags & HyundaiFlags.CANFD_ALT_WHEEL_BUTTONS:
+      # 2026 Palisade (LX3): one short press on WHEEL_BUTTONS_ALT (0x10B) per step. On route
+      # 69fb86b6677ce882/0000020f--b70c2d26da the driver's own taps of 2-4 frames (0.07-0.16 s) each moved the set speed
+      # by exactly 1 mph, RES+ up and SET- down, and taps 0.24-0.28 s apart all registered; a press held past ~0.77 s
+      # jumps to the next multiple of 5. So: a burst of LX3_PRESS_FRAMES frames continuing the car's +2 counter, like
+      # the standstill resume in carcontroller.py, and at most one press every LX3_PRESS_INTERVAL so two bursts can
+      # never read as one held button and the set speed has caught up before the next one. The panda passes 0x01 while controls are allowed and 0x02 only while cruise is
+      # engaged, so neither can engage cruise.
+      if (self.frame - self.last_button_frame) * DT_CTRL > LX3_PRESS_INTERVAL:
+        for i in range(1, LX3_PRESS_FRAMES + 1):
+          can_sends.append(hyundaicanfd.create_wheel_buttons_alt(packer, CAN, int(CS.buttons_counter) + 2 * i, send_button))
+        self.last_button_frame = self.frame
+    elif self.CP.flags & HyundaiFlags.CANFD_ALT_BUTTONS:
       # TODO: resume for alt button cars
       pass
     else:
