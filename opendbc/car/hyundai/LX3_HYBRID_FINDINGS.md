@@ -2,7 +2,7 @@
 
 Owner's vehicle: 2026 Hyundai Palisade Hybrid Calligraphy, LX3 platform, HDA2, CAN-FD, comma 3X, harness N with the CAN H/L pairs swapped (same as the gas car in `LX3_FINDINGS.md`).
 Software: this branch (`palisade-lx3-hda2`) at 98ae18c9, plus the fingerprint patch in this PR.
-Status: the hybrid **fingerprints** with the patch in this PR. Without a panda change it cannot engage (sections 2 and 3). A separate panda RX-check fix is NOT part of this PR; it is on luck-y13/opendbc `palisade-hybrid` (commit 2ecc41cb) and first on-car tests with it engage lateral and the car's stock cruise (section 7). Testing is ongoing. VIN and location data are deliberately not included.
+Status: with the fingerprint patch and the panda RX-check change in this PR, the hybrid fingerprints and engages (lateral and the car's stock cruise). Sections 2 and 3 describe the problem as first found; section 7 describes the fix (included in this PR) and the on-car results. Testing is ongoing. VIN and location data are deliberately not included.
 
 Related: sunnypilot/opendbc PR #472 (`Matt-Wash-Burn`, `HYUNDAI_PALISADE_HEV`) is the same car with the same radar and camera strings. Its review (`sunnyhaibin`, Dec 3) reports `canValid` false from `0x105`/`0x130` counters stepping by 2 and `0x411`/`0x413`/`0x2AF` never appearing on any bus. Our data agrees with that and adds the panda-side finding below.
 
@@ -86,9 +86,9 @@ Two parked routes, with the driver marking each step with brake-pedal taps (N ta
 
 Conclusion: on this branch the car-state layer works on the hybrid, at least parked. The blocker is section 2 (panda RX checks), with section 3 (cancel) interacting with it. Not covered: values while moving, steering-angle/torque behavior, `ACCELERATOR_ALT` pedal value scaling.
 
-## 7. Fix and first on-car results (fix is NOT in this PR; testing ongoing)
+## 7. Fix and on-car results (fix is included in this PR; testing ongoing)
 
-Fix: luck-y13/opendbc `palisade-hybrid` commit 2ecc41cb, `opendbc/safety/modes/hyundai_canfd.h` plus tests. The gas address in the half-rate RX-check macros becomes an argument: the gas car's tables pass 0x100 (unchanged); new hybrid tables pass 0x105 (32 B, 50 Hz, exact counter step 2, checksum). The table is chosen with `hyundai_hybrid_gas_signal`, the same bit the rx hook uses to pick the gas message. No limits or TX rules are changed.
+Fix: `opendbc/safety/modes/hyundai_canfd.h` plus tests (the same change was first tested as luck-y13/opendbc `palisade-hybrid` commit 2ecc41cb). The gas address in the half-rate RX-check macros becomes an argument: the gas car's tables pass 0x100 (unchanged); new hybrid tables pass 0x105 (32 B, 50 Hz, exact counter step 2, checksum). The table is chosen with `hyundai_hybrid_gas_signal`, the same bit the rx hook uses to pick the gas message. No limits or TX rules are changed.
 - Tests: hybrid subclasses for both half-rate tables (inherited suites plus: 0x105 required, 0x100 does not satisfy it, wrong bus/length not counted, gas car still requires 0x100, gas read from 0x105). 22 of them fail on the previous C code; the whole opendbc safety suite passes (12961 tests).
 - Before flashing, the new table was emulated (checksum, exact counter step with the 5-strike rule, lag) on ~34 min of real frames from three drives: all seven checked messages pass (0x105: no bad checksums, exact +2, no gaps). 0x1a0 has one bad-checksum startup frame (0xffff) per route.
 - On the car (sunnypilot fork `palisade-hybrid` @ 2f5fb8d1, panda firmware rebuilt and flashed): `safetyRxChecksInvalid` 0.0% in all three test routes (was ~99%); fingerprint HYUNDAI_PALISADE_LX3; `canValid` true; `controlsMismatch` gone.
