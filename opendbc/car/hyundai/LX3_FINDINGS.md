@@ -884,3 +884,43 @@ Verified by replaying route `0000020f` through the code before and after the mer
 interface gave identical `carState` (112,589 frames) and identical CAN output (117,771 control frames); 25 segments
 through the panda safety code gave identical verdicts on 176,769 transmitted frames and identical `controls_allowed`
 and lateral transitions. Safety tests pass with 100 % line and branch coverage, MISRA clean. Not road-tested.
+
+## Route `00000299--c36a67ba8e` (2026-12-18): the driver steers past the relay's range; standstill resume
+
+33 minutes of city driving on sunnypilot `48d8fc627b` (the 2026-11-29 merge; the 2026-12-15 one had been fetched by the
+device but not installed).
+
+**Setting off with the wheel turned far tripped the relay watchdog, twice.** At 1244.7 s (gas pressed) and 1606.3 s
+the car started to roll with the wheel at -309 and -217 deg. Lateral went active the moment the car moved, the command
+unwound toward centre at 500 deg/s, and the ADRV relay, which clamps at 176.7 deg, went to its clamp and then followed
+at 221 deg/s, 50-100 deg behind. The watchdog raised `steerFaultTemporary` after 0.3 s both times: "TAKE CONTROL
+IMMEDIATELY / Steering Assist Temporarily Unavailable", MADS disabled 3 s later, an LFA press needed to get it back.
+The MDPS reported no fault of its own. All three cruise disengagements on the drive were brake presses; nothing
+disengaged on the gas pedal.
+
+**Now (`adrv_relay.py`, `carcontroller.py`): past the relay's range the driver steers, and nothing disengages.**
+
+| | value | why |
+|---|---|---|
+| hold starts | wheel beyond 175 deg | inside the relay's 176.7 deg clamp |
+| hold ends | wheel inside 165 deg | hysteresis |
+| openpilot's own command limit | 165 deg | equal to the release threshold, so its own steering cannot carry the wheel into the hold |
+| command slew | 2.0 deg per frame (200 deg/s) | under the 221 deg/s the relay was measured to follow; above ~14 mph the jerk limit is already tighter |
+
+While held, the frames are the ordinary inactive ones (measured angle, zero gain), MADS and openpilot stay engaged,
+no alert is raised, and the watchdog is not armed because nothing is being commanded. On release the command starts
+from the measured angle and the gain ramps from zero, as on any activation. Replaying both moments of the route
+through the new code gives inactive frames and no watchdog fault for the whole stretch where the old build faulted,
+and a release at -165 deg as the driver unwound the wheel. What happens after the release cannot be replayed (the
+logged drive had already faulted there); that part is covered by the tests only. Not driven yet.
+
+Known gap: no alert tells the driver that openpilot is not steering while the wheel is past the range. That is what
+was asked for ("no fault and no drop-out"), and the wheel is in the driver's hands in every case that reaches it.
+
+**Standstill resume had stopped working, on the sunnypilot side.** Both stops behind a lead with cruise on (468.1 and
+515.0 s) ended with the driver's own gas tap or RES+ press, 8.5 and 3.6 s after the lead had set off: no resume request,
+no 0x10B frame sent, nothing blocked by the panda. `CC.cruiseControl.resume` needs `longitudinalPlan.shouldStop` to be
+false, and since the 2026-11-29 merge the planner takes the driving model's own stop flag for every car; the model held
+it true until the car itself was rolling. The fix is in sunnypilot (`stock_cruise_resume.py`): for stock-cruise cars
+the decision is the lead-following plan and the cruise law again, and additionally requires a tracked lead moving
+away at more than 0.3 m/s. The 0x10B resume burst and its panda rule are unchanged.

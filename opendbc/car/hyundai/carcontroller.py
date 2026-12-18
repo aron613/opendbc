@@ -18,6 +18,7 @@ from opendbc.sunnypilot.car.hyundai.lfa_alt import LFA_ALT_ANGLE_LIMITS, create_
 from opendbc.sunnypilot.car.hyundai.longitudinal.controller import LongitudinalController
 from opendbc.sunnypilot.car.hyundai.lead_data_ext import LeadDataCarController
 from opendbc.sunnypilot.car.hyundai.mads import MadsCarController
+from opendbc.sunnypilot.car.hyundai.adrv_relay import RelayRangeHold, limit_relay_command
 from opendbc.sunnypilot.car.hyundai.stock_lfa import StockLfaDisabler
 from opendbc.sunnypilot.car.hyundai.values import HyundaiFlagsSP
 
@@ -155,6 +156,7 @@ class CarController(CarControllerBase, CcncCarController, EsccCarController, Lea
     self.cancel_counter = 0
 
     self.stock_lfa = StockLfaDisabler()
+    self.relay_range_hold = RelayRangeHold()
     self.stock_lfa_button = False
 
     self.apply_angle_last = 0
@@ -185,16 +187,24 @@ class CarController(CarControllerBase, CcncCarController, EsccCarController, Lea
       self.angle_filter.update_alpha(float(np.interp(CS.out.vEgo, [5, 10, 20], [0.2, 0.1, 0.0])))
       desired_angle = self.angle_filter.update(desired_angle)
 
-      apply_angle = apply_steer_angle_limits_vm(desired_angle, self.apply_angle_last, v_ego_raw, CS.out.steeringAngleDeg, CC.latActive, self.params, self.VM)
+      # 2026 Palisade LX3: past the ADRV relay's range the driver steers. Lateral stays engaged upstream and the frames
+      # go out inactive until the wheel is back in range, then control resumes from the measured angle. See adrv_relay.py.
+      relay_limited = bool(self.CP_SP.flags & HyundaiFlagsSP.CANFD_ADRV_LATERAL_TAKEOVER)
+      relay_hold = self.relay_range_hold.update(CS.out.steeringAngleDeg) if relay_limited else False
+      lat_active = CC.latActive and not relay_hold
+
+      apply_angle = apply_steer_angle_limits_vm(desired_angle, self.apply_angle_last, v_ego_raw, CS.out.steeringAngleDeg, lat_active, self.params, self.VM)
+      if relay_limited and lat_active and apply_angle is not None:
+        apply_angle = limit_relay_command(apply_angle, self.apply_angle_last)
 
       # if we are not the baseline model, we use the baseline model for further limits to prevent a panda block since it is hardcoded for baseline model.
       # if self.CP.carFingerprint != ANGLE_SAFETY_BASELINE_MODEL:
       #   apply_angle = apply_steer_angle_limits_vm(apply_angle or desired_angle, self.apply_angle_last, v_ego_raw, CS.out.steeringAngleDeg, CC.latActive,
       #                                             self.params, self.BASELINE_VM)
 
-      apply_torque = compute_torque_reduction_gain(CS.out.steeringTorque, v_ego_raw, CC.latActive, self.apply_torque_last,
+      apply_torque = compute_torque_reduction_gain(CS.out.steeringTorque, v_ego_raw, lat_active, self.apply_torque_last,
                                                    fast_handoff=bool(self.CP.flags & HyundaiFlags.CANFD_FAST_OVERRIDE_HANDOFF))
-      apply_steer_req = CC.latActive and apply_torque != 0
+      apply_steer_req = lat_active and apply_torque != 0
 
       # Failsafe if we detected we'd violate safety
       if apply_angle is None:
@@ -205,9 +215,10 @@ class CarController(CarControllerBase, CcncCarController, EsccCarController, Lea
       # After we've used the last angle wherever we needed it, we now update it.
       self.apply_angle_last = apply_angle
 
-      if not CC.latActive:
+      if not lat_active:
         self.apply_angle_last = float(np.clip(CS.out.steeringAngleDeg, -self.params.ANGLE_LIMITS.STEER_ANGLE_MAX, self.params.ANGLE_LIMITS.STEER_ANGLE_MAX))
         self.angle_filter.x = self.apply_angle_last
+        apply_torque = 0
 
     if not CC.latActive:
       apply_torque = 0

@@ -109,3 +109,45 @@ class AdrvRelayWatchdog:
       self.hold_frames -= 1
 
     return self.fault
+
+
+# What the relay can carry, and what openpilot does at its edge (2026 Palisade LX3).
+#
+# The ADRV clamps the angle it relays at +/-176.7 deg and slews it at about 220 deg/s. On route
+# 69fb86b6677ce882/00000299--c36a67ba8e the car twice set off from a stop with the wheel turned well past that (-309
+# and -217 deg at 1244.7 and 1606.3 s). Lateral activated as the car started to roll, the command unwound toward
+# centre at 500 deg/s, the relay went to its clamp and then followed at 221 deg/s, 50-100 deg behind, and the watchdog
+# above raised steerFaultTemporary after 0.3 s: "TAKE CONTROL IMMEDIATELY", MADS disabled, LFA press needed.
+#
+# So past the relay's range the driver steers, and nothing is faulted or disengaged:
+#   - while the wheel is beyond RANGE_HOLD_ENTER_DEG the controller sends the same inactive frames it sends when
+#     lateral is off (measured angle, zero gain). MADS and openpilot stay engaged.
+#   - once it is back inside RANGE_HOLD_EXIT_DEG the controller starts again from the measured angle, with the gain
+#     ramping up from zero as on any activation.
+#   - openpilot itself never commands past CMD_MAX_DEG, which sits at the exit threshold, so its own steering can never
+#     carry the wheel into the hold and back out again.
+#   - the command moves at most CMD_SLEW_DEG_FRAME per 10 ms frame (200 deg/s), under what the relay was measured to
+#     follow, so the relay is never left behind. Above ~14 mph the lateral jerk limit is already tighter than this.
+CMD_MAX_DEG = 165.0
+RANGE_HOLD_ENTER_DEG = 175.0
+RANGE_HOLD_EXIT_DEG = CMD_MAX_DEG
+CMD_SLEW_DEG_FRAME = 2.0
+
+
+class RelayRangeHold:
+  def __init__(self):
+    self.hold = False
+
+  def update(self, steering_angle_deg: float) -> bool:
+    angle = abs(steering_angle_deg)
+    if angle > RANGE_HOLD_ENTER_DEG:
+      self.hold = True
+    elif angle < RANGE_HOLD_EXIT_DEG:
+      self.hold = False
+    return self.hold
+
+
+def limit_relay_command(apply_angle: float, apply_angle_last: float) -> float:
+  """Clamp an angle command to what the relay carries and can follow from the last one sent."""
+  target = max(-CMD_MAX_DEG, min(CMD_MAX_DEG, apply_angle))
+  return apply_angle_last + max(-CMD_SLEW_DEG_FRAME, min(CMD_SLEW_DEG_FRAME, target - apply_angle_last))
