@@ -124,13 +124,14 @@ class AdrvRelayWatchdog:
 #     lateral is off (measured angle, zero gain). MADS and openpilot stay engaged.
 #   - once it is back inside RANGE_HOLD_EXIT_DEG the controller starts again from the measured angle, with the gain
 #     ramping up from zero as on any activation.
-#   - openpilot itself never commands past CMD_MAX_DEG, which sits at the exit threshold, so its own steering can never
-#     carry the wheel into the hold and back out again.
+#   - openpilot itself never commands past CMD_MAX_DEG, 3 deg short of the hold, so its own steering does not carry the
+#     wheel into the hold unless the wheel overshoots the command by more than that. If it does, the hold only ends
+#     inside RANGE_HOLD_EXIT_DEG, 10 deg further in, so the two cannot chatter.
 #   - the command moves at most CMD_SLEW_DEG_FRAME per 10 ms frame (200 deg/s), under what the relay was measured to
 #     follow, so the relay is never left behind. Above ~14 mph the lateral jerk limit is already tighter than this.
-CMD_MAX_DEG = 165.0
+CMD_MAX_DEG = 172.0
 RANGE_HOLD_ENTER_DEG = 175.0
-RANGE_HOLD_EXIT_DEG = CMD_MAX_DEG
+RANGE_HOLD_EXIT_DEG = 165.0
 CMD_SLEW_DEG_FRAME = 2.0
 
 

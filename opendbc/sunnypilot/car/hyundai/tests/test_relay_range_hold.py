@@ -9,10 +9,13 @@ MEASURED_RELAY_SLEW_DEG_FRAME = 2.21  # route 69fb86b6677ce882/00000299--c36a67b
 
 class TestRelayRangeHold(unittest.TestCase):
   def test_thresholds_are_ordered_inside_the_relay_clamp(self):
-    # openpilot's own command limit is the release threshold, so it cannot steer the wheel into the hold; the hold
-    # starts before the relay's clamp; and the command slews slower than the relay was measured to follow
-    self.assertEqual(CMD_MAX_DEG, RANGE_HOLD_EXIT_DEG)
-    self.assertLess(RANGE_HOLD_EXIT_DEG, RANGE_HOLD_ENTER_DEG)
+    # openpilot's own command limit is short of the hold, the hold releases well inside it so the two cannot chatter,
+    # the hold starts before the relay's clamp, and the command slews slower than the relay was measured to follow
+    self.assertEqual(CMD_MAX_DEG, 172.0)
+    self.assertEqual(RANGE_HOLD_ENTER_DEG, 175.0)
+    self.assertLess(CMD_MAX_DEG, RANGE_HOLD_ENTER_DEG)
+    self.assertLessEqual(RANGE_HOLD_EXIT_DEG, CMD_MAX_DEG)
+    self.assertGreaterEqual(RANGE_HOLD_ENTER_DEG - RANGE_HOLD_EXIT_DEG, 5.0)
     self.assertLess(RANGE_HOLD_ENTER_DEG, RELAY_ANGLE_MAX)
     self.assertLess(CMD_SLEW_DEG_FRAME, MEASURED_RELAY_SLEW_DEG_FRAME)
 
@@ -32,10 +35,11 @@ class TestRelayRangeHold(unittest.TestCase):
     self.assertEqual(limit_relay_command(10.5, 10.0), 10.5)
     self.assertEqual(limit_relay_command(50.0, 10.0), 10.0 + CMD_SLEW_DEG_FRAME)
     self.assertEqual(limit_relay_command(-50.0, 10.0), 10.0 - CMD_SLEW_DEG_FRAME)
-    self.assertEqual(limit_relay_command(200.0, 164.5), CMD_MAX_DEG)
-    self.assertEqual(limit_relay_command(-200.0, -164.5), -CMD_MAX_DEG)
+    self.assertEqual(limit_relay_command(200.0, CMD_MAX_DEG - 0.5), CMD_MAX_DEG)
+    self.assertEqual(limit_relay_command(-200.0, -CMD_MAX_DEG + 0.5), -CMD_MAX_DEG)
     # starting between the command limit and the hold threshold, it walks back to the limit instead of jumping
-    self.assertEqual(limit_relay_command(172.0, 172.0), 172.0 - CMD_SLEW_DEG_FRAME)
+    self.assertEqual(limit_relay_command(174.5, 174.5), 174.5 - CMD_SLEW_DEG_FRAME)
+    self.assertEqual(limit_relay_command(174.5, 173.0), CMD_MAX_DEG)
 
   def test_command_never_outruns_the_relay(self):
     last = -160.0
@@ -112,6 +116,20 @@ class TestRelayRangeHoldOnTheCar(unittest.TestCase):
       self.assertTrue(out["active"] or out["gain"] == 0.0)
     self.assertLessEqual(max(angles), CMD_MAX_DEG + 0.11)
     self.assertAlmostEqual(angles[-1], CMD_MAX_DEG, delta=0.11)
+
+  def test_openpilot_steers_between_the_release_threshold_and_its_limit(self):
+    # 165-172 deg is openpilot's to steer when it got there itself (not held): it must stay active and follow
+    self._step(160.0, 160.0, lat_active=False)
+    for wheel in (160.0, 164.0, 168.0, 171.0, 172.0, 174.0):
+      out = self._step(wheel, 172.0)
+      self.assertTrue(out["active"], wheel)
+      self.assertLessEqual(out["angle"], CMD_MAX_DEG + 0.11)
+    # after a hold, though, it only comes back inside the release threshold
+    self.assertFalse(self._step(176.0, 172.0)["active"])
+    self.assertFalse(self._step(170.0, 172.0)["active"])
+    self.assertFalse(self._step(165.5, 172.0)["active"])
+    self.assertLess(self._step(164.5, 172.0)["gain"], 0.02)
+    self.assertTrue(self._step(164.5, 172.0)["active"])
 
   def test_driver_turning_past_the_range_mid_drive_hands_over_without_a_fault(self):
     self._step(100.0, 100.0, lat_active=False)

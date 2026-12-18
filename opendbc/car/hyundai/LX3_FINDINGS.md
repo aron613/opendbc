@@ -904,7 +904,7 @@ disengaged on the gas pedal.
 |---|---|---|
 | hold starts | wheel beyond 175 deg | inside the relay's 176.7 deg clamp |
 | hold ends | wheel inside 165 deg | hysteresis |
-| openpilot's own command limit | 165 deg | equal to the release threshold, so its own steering cannot carry the wheel into the hold |
+| openpilot's own command limit | 172 deg | the driver's choice (was 165 for one commit): 3 deg short of the hold; an overshoot past 175 would hand over, and the 165 deg release keeps that from chattering |
 | command slew | 2.0 deg per frame (200 deg/s) | under the 221 deg/s the relay was measured to follow; above ~14 mph the jerk limit is already tighter |
 
 While held, the frames are the ordinary inactive ones (measured angle, zero gain), MADS and openpilot stay engaged,
