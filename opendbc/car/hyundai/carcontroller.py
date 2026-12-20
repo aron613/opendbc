@@ -18,7 +18,7 @@ from opendbc.sunnypilot.car.hyundai.lfa_alt import LFA_ALT_ANGLE_LIMITS, create_
 from opendbc.sunnypilot.car.hyundai.longitudinal.controller import LongitudinalController
 from opendbc.sunnypilot.car.hyundai.lead_data_ext import LeadDataCarController
 from opendbc.sunnypilot.car.hyundai.mads import MadsCarController
-from opendbc.sunnypilot.car.hyundai.adrv_relay import RelayRangeHold, limit_relay_command
+from opendbc.sunnypilot.car.hyundai.adrv_relay import limit_relay_command
 from opendbc.sunnypilot.car.hyundai.stock_lfa import StockLfaDisabler
 from opendbc.sunnypilot.car.hyundai.values import HyundaiFlagsSP
 
@@ -156,7 +156,6 @@ class CarController(CarControllerBase, CcncCarController, EsccCarController, Lea
     self.cancel_counter = 0
 
     self.stock_lfa = StockLfaDisabler()
-    self.relay_range_hold = RelayRangeHold()
     self.stock_lfa_button = False
 
     self.apply_angle_last = 0
@@ -187,11 +186,10 @@ class CarController(CarControllerBase, CcncCarController, EsccCarController, Lea
       self.angle_filter.update_alpha(float(np.interp(CS.out.vEgo, [5, 10, 20], [0.2, 0.1, 0.0])))
       desired_angle = self.angle_filter.update(desired_angle)
 
-      # 2026 Palisade LX3: past the ADRV relay's range the driver steers. Lateral stays engaged upstream and the frames
-      # go out inactive until the wheel is back in range, then control resumes from the measured angle. See adrv_relay.py.
+      # 2026 Palisade LX3: keep the command to what the ADRV relay can carry and follow (clamp and slew), and stay
+      # active at every wheel angle. See adrv_relay.py.
       relay_limited = bool(self.CP_SP.flags & HyundaiFlagsSP.CANFD_ADRV_LATERAL_TAKEOVER)
-      relay_hold = self.relay_range_hold.update(CS.out.steeringAngleDeg) if relay_limited else False
-      lat_active = CC.latActive and not relay_hold
+      lat_active = CC.latActive
 
       apply_angle = apply_steer_angle_limits_vm(desired_angle, self.apply_angle_last, v_ego_raw, CS.out.steeringAngleDeg, lat_active, self.params, self.VM)
       if relay_limited and lat_active and apply_angle is not None:

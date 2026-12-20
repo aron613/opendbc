@@ -924,3 +924,31 @@ false, and since the 2026-11-29 merge the planner takes the driving model's own 
 it true until the car itself was rolling. The fix is in sunnypilot (`stock_cruise_resume.py`): for stock-cruise cars
 the decision is the lead-following plan and the cruise law again, and additionally requires a tracked lead moving
 away at more than 0.3 m/s. The 0x10B resume burst and its panda rule are unchanged.
+
+## The hand-over past 175 deg is removed (`0000029b--0ffe2b41af`, 2026-12-18; change of 2026-12-19)
+
+**This supersedes the "past the relay's range the driver steers" table above.** The driver's report after the first
+drive on that build: in turns it felt like steering alone, where lateral-only used to help all the way round.
+
+The drive (10.6 min, 0.5 mi, up to 22 mph, sunnypilot `30f357419c`) had no fault and no disengagement, and:
+
+| wheel angle | time | frames sent active | mean gain |
+|---|---|---|---|
+| under 90 deg | 195.5 s | 100 % | 0.64 |
+| 90-165 | 6.9 s | 99 % | 0.15 |
+| 165-175 | 1.1 s | 37 % | 0.04 |
+| past 175 | 15.1 s | 0.4 % | 0.00 |
+
+Four of nine turns went past 175 deg (peaks 198-287); on route `00000299` it was 13 turns in 33 minutes, peaking at
+209-509 deg. An ordinary corner on this car is past the relay's range, so the hand-over silenced openpilot in most of
+them, and the restart from zero gain inside 165 deg landed exactly where the driver lets go. The same inputs through
+the code before the hand-over: mean gain 0.14 past 175 deg, and 0.33 against 0.09 with light hands beyond 90 deg.
+Turns that stayed under 165 deg were sent identically, and nothing in the 2026-12-15 upstream merge touches the
+lateral path (same model files, lateral controller and panda).
+
+**Now:** no hold. openpilot stays active at every wheel angle. What remains from that change is the command clamp
+(172 deg) and the slew cap (2 deg per frame), which is what keeps the relay from being left behind at a pull-away with
+the wheel turned far. Replaying route `0000029b` through this code: active 100 % past 175 deg at mean gain 0.14, 0.34
+with light hands beyond 90 deg, no command step over 2.0 deg, no command beyond 172.0 deg. The two pull-aways of route
+`00000299` against a simulated relay (clamp 176.7, 2.21 deg per frame) do not trip the watchdog; that relay model is
+an approximation, and none of this has been driven.

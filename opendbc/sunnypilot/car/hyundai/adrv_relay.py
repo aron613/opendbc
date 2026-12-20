@@ -111,7 +111,7 @@ class AdrvRelayWatchdog:
     return self.fault
 
 
-# What the relay can carry, and what openpilot does at its edge (2026 Palisade LX3).
+# What the relay can carry, and how openpilot stays inside it (2026 Palisade LX3).
 #
 # The ADRV clamps the angle it relays at +/-176.7 deg and slews it at about 220 deg/s. On route
 # 69fb86b6677ce882/00000299--c36a67ba8e the car twice set off from a stop with the wheel turned well past that (-309
@@ -119,33 +119,19 @@ class AdrvRelayWatchdog:
 # centre at 500 deg/s, the relay went to its clamp and then followed at 221 deg/s, 50-100 deg behind, and the watchdog
 # above raised steerFaultTemporary after 0.3 s: "TAKE CONTROL IMMEDIATELY", MADS disabled, LFA press needed.
 #
-# So past the relay's range the driver steers, and nothing is faulted or disengaged:
-#   - while the wheel is beyond RANGE_HOLD_ENTER_DEG the controller sends the same inactive frames it sends when
-#     lateral is off (measured angle, zero gain). MADS and openpilot stay engaged.
-#   - once it is back inside RANGE_HOLD_EXIT_DEG the controller starts again from the measured angle, with the gain
-#     ramping up from zero as on any activation.
-#   - openpilot itself never commands past CMD_MAX_DEG, 3 deg short of the hold, so its own steering does not carry the
-#     wheel into the hold unless the wheel overshoots the command by more than that. If it does, the hold only ends
-#     inside RANGE_HOLD_EXIT_DEG, 10 deg further in, so the two cannot chatter.
-#   - the command moves at most CMD_SLEW_DEG_FRAME per 10 ms frame (200 deg/s), under what the relay was measured to
-#     follow, so the relay is never left behind. Above ~14 mph the lateral jerk limit is already tighter than this.
+# The command is therefore kept to what the relay can do, and openpilot stays active at every wheel angle:
+#   - it moves at most CMD_SLEW_DEG_FRAME per 10 ms frame (200 deg/s), under what the relay was measured to follow, so
+#     the relay is never left behind. Above ~14 mph the lateral jerk limit is already tighter than this.
+#   - it never asks for more than CMD_MAX_DEG, just inside the relay's clamp.
+#
+# There is deliberately no hand-over to the driver past the relay's range. One was tried for a day (inactive frames
+# beyond 175 deg, back inside 165): ordinary corners on this car take the wheel to 200-500 deg, so openpilot went silent
+# in most of them and restarted from zero gain as the wheel unwound, exactly when the driver lets go and wants the help
+# (route 69fb86b6677ce882/0000029b--0ffe2b41af: 4 of 9 turns, authority 0.00 against 0.14 past 175 deg and 0.09 against
+# 0.33 with light hands). With the wheel beyond the clamp the rack is simply asked for the clamp angle at whatever gain
+# the driver's torque leaves, which is what it always did.
 CMD_MAX_DEG = 172.0
-RANGE_HOLD_ENTER_DEG = 175.0
-RANGE_HOLD_EXIT_DEG = 165.0
 CMD_SLEW_DEG_FRAME = 2.0
-
-
-class RelayRangeHold:
-  def __init__(self):
-    self.hold = False
-
-  def update(self, steering_angle_deg: float) -> bool:
-    angle = abs(steering_angle_deg)
-    if angle > RANGE_HOLD_ENTER_DEG:
-      self.hold = True
-    elif angle < RANGE_HOLD_EXIT_DEG:
-      self.hold = False
-    return self.hold
 
 
 def limit_relay_command(apply_angle: float, apply_angle_last: float) -> float:
