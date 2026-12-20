@@ -68,14 +68,18 @@
 // so leaving 0x105 as an alternative would let get_addr_check_index lock onto it and fail permanently.
 // The remaining checks are identical to HYUNDAI_CANFD_COMMON_RX_CHECKS (TCS 0x175, WHEEL_SPEEDS 0xa0 and MDPS 0xea
 // all arrive with +1 counters on this car).
-#define HYUNDAI_CANFD_HALF_RATE_GAS_COMMON_RX_CHECKS(pt_bus)                                                                                   \
-  {.msg = {{0x100, (pt_bus), 32, 50U, .max_counter = 0xffU, .ignore_quality_flag = true, .counter_step = 2U}, { 0 }, { 0 }}},  \
+// 2026 Palisade HYBRID (LX3 HEV): 0x100 is not on the powertrain bus at all (it only appears on the camera bus, 24 B,
+// 100 Hz, +1), so it can never validate there. The hybrid's gas pedal is ACCELERATOR_ALT (0x105, 32 B, 50 Hz, counter
+// +2), which is also the message the rx hook reads when HYBRID_GAS is set. The gas address is therefore a macro argument:
+// 0x100 for the gas car, 0x105 for the hybrid. Never list both in one slot (see the lock-on note above).
+#define HYUNDAI_CANFD_HALF_RATE_GAS_COMMON_RX_CHECKS(pt_bus, gas_addr)                                                                         \
+  {.msg = {{(gas_addr), (pt_bus), 32, 50U, .max_counter = 0xffU, .ignore_quality_flag = true, .counter_step = 2U}, { 0 }, { 0 }}},  \
   {.msg = {{0x175, (pt_bus), 24, 50U, .max_counter = 0xffU, .ignore_quality_flag = true}, { 0 }, { 0 }}},                       \
   {.msg = {{0xa0, (pt_bus), 24, 100U, .max_counter = 0xffU, .ignore_quality_flag = true}, { 0 }, { 0 }}},                       \
   {.msg = {{0xea, (pt_bus), 24, 100U, .max_counter = 0xffU, .ignore_quality_flag = true}, { 0 }, { 0 }}},                       \
 
-#define HYUNDAI_CANFD_ALT_BUTTONS_HALF_RATE_GAS_RX_CHECKS(pt_bus)                                                                                \
-  HYUNDAI_CANFD_HALF_RATE_GAS_COMMON_RX_CHECKS(pt_bus)                                                                                           \
+#define HYUNDAI_CANFD_ALT_BUTTONS_HALF_RATE_GAS_RX_CHECKS(pt_bus, gas_addr)                                                                      \
+  HYUNDAI_CANFD_HALF_RATE_GAS_COMMON_RX_CHECKS(pt_bus, gas_addr)                                                                                 \
   {.msg = {{0x1aa, (pt_bus), 16, 50U, .ignore_checksum = true, .max_counter = 0xffU, .ignore_quality_flag = true}, { 0 }, { 0 }}},  \
 
 // 2026 Palisade (LX3): the steering-wheel buttons are not in CRUISE_BUTTONS_ALT (0x1AA) at all. Its CRUISE_BUTTONS,
@@ -85,8 +89,8 @@
 // decode. 0x10B carries the standard HKG CAN-FD checksum (matches on 501/501 logged frames) and its counter steps by 2
 // per frame (5745 of 5747 deltas), so it is checked with checksum + exact +2 counter + frequency, which is strictly
 // more than 0x1AA gets (0x1AA has no checksum check). 0x1AA stays in the set unchanged as a liveness check.
-#define HYUNDAI_CANFD_ALT_WHEEL_BUTTONS_RX_CHECKS(pt_bus)                                                                                            \
-  HYUNDAI_CANFD_ALT_BUTTONS_HALF_RATE_GAS_RX_CHECKS(pt_bus)                                                                                          \
+#define HYUNDAI_CANFD_ALT_WHEEL_BUTTONS_RX_CHECKS(pt_bus, gas_addr)                                                                                  \
+  HYUNDAI_CANFD_ALT_BUTTONS_HALF_RATE_GAS_RX_CHECKS(pt_bus, gas_addr)                                                                                \
   {.msg = {{0x10b, (pt_bus), 16, 25U, .max_counter = 0xffU, .ignore_quality_flag = true, .counter_step = 2U}, { 0 }, { 0 }}},  \
 
 // SCC_CONTROL (from ADAS unit or camera)
@@ -573,24 +577,45 @@ static safety_config hyundai_canfd_init(uint16_t param) {
       // Same as above with the half-rate ACCELERATOR_BRAKE_ALT counter (see HYUNDAI_CANFD_HALF_RATE_GAS_COMMON_RX_CHECKS).
       // Only offered together with alt buttons since the only car needing it (2026 Palisade LX3) uses both.
       static const RxCheck hyundai_canfd_lka_steer_msg_alt_buttons_half_rate_rx_checks[] = {
-        HYUNDAI_CANFD_ALT_BUTTONS_HALF_RATE_GAS_RX_CHECKS(1)
+        HYUNDAI_CANFD_ALT_BUTTONS_HALF_RATE_GAS_RX_CHECKS(1, 0x100)
+        HYUNDAI_CANFD_SCC_ADDR_CHECK(1)
+      };
+
+      // Hybrid variant: gas slot validates ACCELERATOR_ALT (0x105) instead of 0x100.
+      static const RxCheck hyundai_canfd_lka_steer_msg_alt_buttons_half_rate_hybrid_rx_checks[] = {
+        HYUNDAI_CANFD_ALT_BUTTONS_HALF_RATE_GAS_RX_CHECKS(1, 0x105)
         HYUNDAI_CANFD_SCC_ADDR_CHECK(1)
       };
 
       // Same as above plus WHEEL_BUTTONS_ALT (0x10B), the real button message on the LX3
       // (see HYUNDAI_CANFD_ALT_WHEEL_BUTTONS_RX_CHECKS). Only offered on top of the two flags above.
       static const RxCheck hyundai_canfd_lka_steer_msg_alt_wheel_buttons_rx_checks[] = {
-        HYUNDAI_CANFD_ALT_WHEEL_BUTTONS_RX_CHECKS(1)
+        HYUNDAI_CANFD_ALT_WHEEL_BUTTONS_RX_CHECKS(1, 0x100)
+        HYUNDAI_CANFD_SCC_ADDR_CHECK(1)
+      };
+
+      // Hybrid variant: gas slot validates ACCELERATOR_ALT (0x105) instead of 0x100.
+      static const RxCheck hyundai_canfd_lka_steer_msg_alt_wheel_buttons_hybrid_rx_checks[] = {
+        HYUNDAI_CANFD_ALT_WHEEL_BUTTONS_RX_CHECKS(1, 0x105)
         HYUNDAI_CANFD_SCC_ADDR_CHECK(1)
       };
 
       // RX checks. The half-rate and wheel-button variants are the 2026 Palisade (LX3)
       if (safety_setup.hyundai_canfd_alt_buttons && hyundai_canfd_half_rate_counters) {
+        // the gas address checked must be the one the rx hook reads: hybrid_gas_signal selects 0x105, otherwise 0x100
         if (hyundai_canfd_alt_wheel_buttons_param) {
           safety_setup.hyundai_canfd_alt_wheel_buttons = true;
-          SET_RX_CHECKS(hyundai_canfd_lka_steer_msg_alt_wheel_buttons_rx_checks, ret);
+          if (safety_setup.hyundai_hybrid_gas_signal) {
+            SET_RX_CHECKS(hyundai_canfd_lka_steer_msg_alt_wheel_buttons_hybrid_rx_checks, ret);
+          } else {
+            SET_RX_CHECKS(hyundai_canfd_lka_steer_msg_alt_wheel_buttons_rx_checks, ret);
+          }
         } else {
-          SET_RX_CHECKS(hyundai_canfd_lka_steer_msg_alt_buttons_half_rate_rx_checks, ret);
+          if (safety_setup.hyundai_hybrid_gas_signal) {
+            SET_RX_CHECKS(hyundai_canfd_lka_steer_msg_alt_buttons_half_rate_hybrid_rx_checks, ret);
+          } else {
+            SET_RX_CHECKS(hyundai_canfd_lka_steer_msg_alt_buttons_half_rate_rx_checks, ret);
+          }
         }
       } else if (safety_setup.hyundai_canfd_alt_buttons) {
         if (ice_gas) {
